@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudUpload - Secure Chunking</title>
+    <style>
+        :root {
+            --primary: #4f46e5;
+            --primary-hover: #4338ca;
+            --bg: #f9fafb;
+            --card: #ffffff;
+            --text: #111827;
+            --border: #e5e7eb;
+        }
+
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .upload-card {
+            background: var(--card);
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            width: 100%;
+            max-width: 450px;
+        }
+
+        h2 { margin-top: 0; font-size: 1.5rem; text-align: center; }
+
+        .form-group { margin-bottom: 1.5rem; }
+
+        label { display: block; font-size: 0.875rem; font-weight: 500; margin-bottom: 0.5rem; }
+
+        input[type="number"] {
+            width: 100%;
+            padding: 0.6rem;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            box-sizing: border-box;
+        }
+
+        /* Modern Upload Area */
+        .drop-zone {
+            border: 2px dashed var(--border);
+            border-radius: 8px;
+            padding: 2rem;
+            text-align: center;
+            transition: all 0.3s ease;
+            cursor: pointer;
+            background: #fafafa;
+        }
+
+        .drop-zone--over {
+            border-color: var(--primary);
+            background: #eff6ff;
+        }
+
+        .drop-zone input { display: none; }
+
+        button {
+            width: 100%;
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 0.75rem;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        button:hover { background: var(--primary-hover); }
+
+        /* Progress Styling */
+        .progress-container {
+            margin-top: 1.5rem;
+            display: none; /* Hidden by default */
+        }
+
+        progress {
+            width: 100%;
+            height: 8px;
+            appearance: none;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        progress::-webkit-progress-bar { background-color: var(--border); }
+        progress::-webkit-progress-value { background-color: var(--primary); }
+
+        .status-text {
+            font-size: 0.875rem;
+            margin-top: 0.5rem;
+            display: flex;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+
+<div class="upload-card">
+    <h2>Upload Files</h2>
+    
+    <div class="form-group">
+        <label>User ID</label>
+        <input type="number" id="userId" value="1">
+    </div>
+
+    <form id="uploadForm">
+        <div class="drop-zone" id="dropZone">
+            <span class="drop-zone__prompt">Drag file here or <strong>click to browse</strong></span>
+            <input type="file" id="fileInput" accept="image/*,video/*">
+        </div>
+        
+        <p id="fileNameDisplay" style="font-size: 0.8rem; color: #666; margin: 10px 0;"></p>
+
+        <button type="submit" id="uploadBtn">Start Upload</button>
+    </form>
+
+    <div class="progress-container" id="progressContainer">
+        <div class="status-text">
+            <span id="status">Uploading...</span>
+            <span id="percentText">0%</span>
+        </div>
+        <progress id="progressBar" value="0" max="100"></progress>
+    </div>
+</div>
+
+<script>
+    const API_URL = "http://localhost:3001/api/upload/v1/chunk";
+    const CHUNK_SIZE = 5 * 1024 * 1024; 
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const fileNameDisplay = document.getElementById('fileNameDisplay');
+    const progressContainer = document.getElementById('progressContainer');
+
+    // Handle Drag & Drop UI
+    dropZone.addEventListener('click', () => fileInput.click());
+
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files.length) {
+            fileNameDisplay.innerText = `Selected: ${fileInput.files[0].name}`;
+        }
+    });
+
+    ['dragover', 'dragleave', 'drop'].forEach(event => {
+        dropZone.addEventListener(event, (e) => {
+            e.preventDefault();
+            dropZone.classList.toggle('drop-zone--over', event === 'dragover');
+        });
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        fileInput.files = e.dataTransfer.files;
+        fileNameDisplay.innerText = `Selected: ${fileInput.files[0].name}`;
+    });
+
+    // Upload Logic
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = fileInput.files[0];
+        if (!file) return alert("Select a file!");
+
+        const userId = document.getElementById('userId').value;
+        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+        const fileId = crypto.randomUUID();
+
+        progressContainer.style.display = 'block';
+        document.getElementById('uploadBtn').disabled = true;
+
+        for (let i = 0; i < totalChunks; i++) {
+            const start = i * CHUNK_SIZE;
+            const chunk = file.slice(start, Math.min(file.size, start + CHUNK_SIZE));
+
+            const formData = new FormData();
+            formData.append('chunk', chunk);
+            formData.append('fileId', fileId);
+            formData.append('chunkIndex', i);
+            formData.append('totalChunks', totalChunks);
+            formData.append('fileName', file.name);
+            formData.append('userId', userId);
+            
+            // Determine file type
+            const fileType = file.type.startsWith('image/') ? 'image' : 'video';
+            formData.append('fileType', fileType);
+
+            try {
+                const res = await fetch(API_URL, { method: 'POST', body: formData });
+                const data = await res.json();
+
+                const percent = Math.round(((i + 1) / totalChunks) * 100);
+                document.getElementById('progressBar').value = percent;
+                document.getElementById('percentText').innerText = percent + '%';
+
+                if (i === totalChunks - 1) {
+                    document.getElementById('status').innerText = "Complete ✅";
+                    console.log('Upload response:', data);
+                }
+            } catch (err) {
+                document.getElementById('status').innerText = "Error ❌";
+                break;
+            }
+        }
+    });
+</script>
+</body>
+</html>
